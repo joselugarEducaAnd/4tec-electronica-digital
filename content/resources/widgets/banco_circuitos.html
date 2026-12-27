@@ -1094,7 +1094,7 @@ textarea{width:100%;font-family:"DejaVu Sans Mono",Menlo,monospace;font-size:.85
         }).join("") : "") + "</tr>";
     });
     cont.innerHTML = h + "</tbody></table>";
-    $("tabla-ayuda").textContent = MONTAR ? "Pulsa una fila para probar esa combinación. En «Mi» escribe lo que debería hacer tu circuito (pulsa para cambiar · → 0 → 1 → X, donde X significa «da igual») y compara." : "Pulsa una fila para probar esa combinación.";
+    $("tabla-ayuda").textContent = MONTAR ? "Pulsa la primera casilla de una fila para probar esa combinación. En «Mi» escribe lo que debería hacer tu circuito (pulsa para cambiar · → 0 → 1 → X, donde X significa «da igual») y compara." : "Pulsa la primera casilla de una fila para probar esa combinación.";
     $("fila-comparar").classList.toggle("oculto", !MONTAR);
   }
   $("tabla").addEventListener("click", function (ev) {
