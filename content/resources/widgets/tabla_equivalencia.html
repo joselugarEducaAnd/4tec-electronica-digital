@@ -699,11 +699,11 @@ tr.actual td{background:#fff4d6}
     try { ast = L.analizar(CFG.expr || "A·B"); } catch (e) { aviso("mal", "Configuración incorrecta: " + e.message); return; }
     var vars = CFG.vars ? CFG.vars.toUpperCase().split(",").map(function (x) { return x.trim(); }) : L.variables(ast);
     var tabla = L.tablaVerdad(vars, function (v) { return L.evaluar(ast, v); });
-    var resp = new Array(tabla.filas.length).fill(null), intentos = 0, marcadas = false;
+    var resp = new Array(tabla.filas.length).fill(null), intentos = 0, marcadas = false, tocadas = {};
     function pintar() {
       var h = "<table><thead><tr>" + vars.map(function (v) { return '<th scope="col">' + v + "</th>"; }).join("") + '<th scope="col">S</th></tr></thead><tbody>';
       tabla.filas.forEach(function (f, k) {
-        var r = resp[k], cls = marcadas && r !== null ? (r === f.salida ? " bien" : " malc") : "";
+        var r = resp[k], cls = marcadas && r !== null && !tocadas[k] ? (r === f.salida ? " bien" : " malc") : "";
         h += "<tr>" + f.entradas.map(function (x) { return "<td>" + x + "</td>"; }).join("") +
           '<td class="celda' + cls + '"><button type="button" data-k="' + k + '" aria-label="S en la fila ' + vars.map(function (v, i) { return v + " = " + f.entradas[i]; }).join(", ") +
           ": " + (r === null ? "sin rellenar" : r) + '. Pulsa para cambiar.">' + (r === null ? "·" : r) + "</button></td></tr>";
@@ -712,21 +712,20 @@ tr.actual td{background:#fff4d6}
     }
     $("tabla-t").addEventListener("click", function (ev) {
       var b = ev.target.closest("[data-k]"); if (!b) return;
-      var k = +b.getAttribute("data-k"); resp[k] = resp[k] === null ? 0 : resp[k] === 0 ? 1 : null; marcadas = false; pintar();
+      var k = +b.getAttribute("data-k"); resp[k] = resp[k] === null ? 0 : resp[k] === 0 ? 1 : null; tocadas[k] = true; pintar();
       var n = document.querySelector('[data-k="' + k + '"]'); if (n) n.focus();
     });
     $("comprobar-t").addEventListener("click", function () {
       var vacias = resp.filter(function (x) { return x === null; }).length;
       if (vacias) { aviso("mal", (vacias === 1 ? "Te falta 1 fila por rellenar." : "Te faltan " + vacias + " filas por rellenar.")); return; }
       var malas = []; tabla.filas.forEach(function (f, k) { if (resp[k] !== f.salida) malas.push(k); });
-      intentos++;
+      intentos++; tocadas = {};
       if (!malas.length) { marcadas = true; pintar(); aviso("ok", "¡Tabla correcta! Las " + tabla.filas.length + " filas coinciden."); return; }
       if (intentos === 1) { marcadas = false; pintar(); aviso("mal", "Tienes " + (tabla.filas.length - malas.length) + " de " + tabla.filas.length + " filas bien. Repasa la condición y vuelve a comprobar."); return; }
       marcadas = true; pintar();
       if (intentos === 2) { aviso("mal", "Las filas en rojo no son correctas. Mira en cada una qué vale cada entrada y aplica la condición."); return; }
       var k = malas[0], f = tabla.filas[k], v = {}; vars.forEach(function (x, i) { v[x] = f.entradas[i]; });
-      aviso("mal", "Fíjate en la fila " + vars.map(function (x) { return x + " = " + v[x]; }).join(", ") + ": la expresión es S = " + L.aLectura(ast) +
-        ", y con esos valores da S = " + f.salida + ". Corrige las filas en rojo.");
+      aviso("mal", "Fíjate en la fila " + vars.map(function (x) { return x + " = " + v[x]; }).join(", ") + ". ¿Se cumple la condición del enunciado? Con esos valores, S = " + f.salida + ". Corrige las filas en rojo.");
     });
     $("borrar-t").addEventListener("click", function () { resp = new Array(tabla.filas.length).fill(null); intentos = 0; marcadas = false; pintar(); aviso("", "Tabla borrada."); });
     pintar(); aviso("", "Rellena S en las " + tabla.filas.length + " filas.");
@@ -842,7 +841,7 @@ tr.actual td{background:#fff4d6}
         aviso("ok", "Son equivalentes: dan la misma salida en las " + r.combinaciones + " combinaciones." +
           (pb < pa ? " La otra versión necesita " + enPalabras(pb) + " en lugar de " + pa + ": es más sencilla." : pb > pa ? " Pero la otra versión necesita más puertas (" + pb + " frente a " + pa + ")." : ""));
       } else {
-        aviso("mal", "No son equivalentes: hay " + r.contraejemplos.length + (r.contraejemplos.length > 1 ? " combinaciones" : " combinación") + " en las que dan distinto (" +
+        aviso("mal", "No son equivalentes: hay " + r.contraejemplos.length + (r.contraejemplos.length > 1 ? " combinaciones en las que" : " combinación en la que") + " dan distinto (" +
           r.contraejemplos.map(function (f) { return f.entradas.join(""); }).join(", ") + "). Basta con una para que no lo sean.");
       }
     });

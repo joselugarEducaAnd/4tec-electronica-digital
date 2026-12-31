@@ -42,7 +42,7 @@ td button{width:100%;border:0;border-radius:0;background:transparent;min-height:
 tr.actual td{background:#fff4d6;font-weight:700}
 td.inter{color:var(--suave)}
 td.s{font-weight:700}
-td.bien{background:var(--ok-fondo)}td.malc{background:var(--mal-fondo)}
+td.bien,tr.actual td.bien{background:var(--ok-fondo)}td.malc,tr.actual td.malc{background:var(--mal-fondo)}
 .lista-g{list-style:none;padding:0;margin:0}
 .lista-g li{display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:6px 0;border-bottom:1px solid var(--linea)}
 .lista-g .nom{font-weight:700;min-width:6.5em}
@@ -91,6 +91,7 @@ textarea{width:100%;font-family:"DejaVu Sans Mono",Menlo,monospace;font-size:.85
     <button type="button" id="z-ajustar">Ajustar al ancho</button>
     <span class="leyenda" id="z-txt">100 %</span>
   </div>
+  <p class="leyenda oculto" id="desliza">El esquema sigue a la derecha: deslízalo con el dedo → hasta ver la lámpara S.</p>
   <div class="lienzo" id="lienzo" role="group" aria-label="Esquema del circuito"></div>
 
   <div class="fila oculto" id="pred" style="margin-top:8px">
@@ -123,6 +124,7 @@ textarea{width:100%;font-family:"DejaVu Sans Mono",Menlo,monospace;font-size:.85
       <button type="button" id="comparar">Comparar el circuito con mi tabla</button>
       <button type="button" id="limpiar-obj">Borrar mi tabla</button>
     </div>
+    <div class="aviso oculto" id="aviso-tabla" role="status" aria-live="polite"></div>
   </div>
 
     <div class="caja oculto" id="caja-guardar">
@@ -824,7 +826,7 @@ textarea{width:100%;font-family:"DejaVu Sans Mono",Menlo,monospace;font-size:.85
   }
   function cambio(fn) {          // toda modificación del montaje pasa por aquí (deshacer + guardado)
     est.historial.push(clonar(est.c)); if (est.historial.length > 60) est.historial.shift();
-    fn(); est.sel = null; est.comparada = false;
+    fn(); est.sel = null; est.comparada = false; avisoTabla("", "");
     est.c.entradas.forEach(function (x) { if (est.v[x] === undefined) est.v[x] = 0; });
     Object.keys(est.v).forEach(function (x) { if (est.c.entradas.indexOf(x) < 0) delete est.v[x]; });
     ajustarObjetivo(); guardar(); pintar();
@@ -868,7 +870,10 @@ textarea{width:100%;font-family:"DejaVu Sans Mono",Menlo,monospace;font-size:.85
   function cuerpo(g, G) {
     var c = 'fill="#ffffff" stroke="' + ACENTO + '" stroke-width="3.5"', x = G.x, y = G.y, w = G.w, h = G.h, s = "";
     if (g.tipo === "NOT") s = '<polygon points="' + x + "," + (y + 6) + " " + x + "," + (y + h - 6) + " " + (x + w) + "," + (y + h / 2) + '" ' + c + "/>";
-    else if (g.tipo === "AND" || g.tipo === "NAND") s = '<path d="M' + x + "," + y + " H" + (x + w - h / 2) + " A" + (h / 2) + "," + (h / 2) + " 0 0 1 " + (x + w - h / 2) + "," + (y + h) + " H" + x + ' Z" ' + c + "/>";
+    else if (g.tipo === "AND" || g.tipo === "NAND") {
+      var rx = Math.min(h / 2, w - 4);      // con 3 o 4 entradas la curva se estira y el símbolo sigue siendo una D
+      s = '<path d="M' + x + "," + y + " H" + (x + w - rx) + " A" + rx + "," + (h / 2) + " 0 0 1 " + (x + w - rx) + "," + (y + h) + " H" + x + ' Z" ' + c + "/>";
+    }
     else {
       s = '<path d="M' + x + "," + y + " Q" + (x + w * .7) + "," + y + " " + (x + w) + "," + (y + h / 2) + " Q" + (x + w * .7) + "," + (y + h) + " " + x + "," + (y + h) + " Q" + (x + 16) + "," + (y + h / 2) + " " + x + "," + y + ' Z" ' + c + "/>";
       if (g.tipo === "XOR" || g.tipo === "XNOR") s = '<path d="M' + (x - 9) + "," + y + " Q" + (x + 7) + "," + (y + h / 2) + " " + (x - 9) + "," + (y + h) + '" fill="none" stroke="' + ACENTO + '" stroke-width="3.5"/>' + s;
@@ -890,9 +895,92 @@ textarea{width:100%;font-family:"DejaVu Sans Mono",Menlo,monospace;font-size:.85
     return '<g class="pin' + sel + '" data-pin="' + id + '" data-origen="' + (origen ? 1 : 0) + '" role="button" tabindex="0" aria-label="' + etiqueta + '">' +
       '<circle cx="' + x + '" cy="' + y + '" r="' + (CFG.compacto ? 12 : 20) + '" fill="transparent"/><circle class="aro" cx="' + x + '" cy="' + y + '" r="8"/></g>';
   }
+  // Trazado del esquema: cada cable usa pasillos propios. Ninguno pasa por debajo de una puerta
+  // ni comparte recorrido con otra señal; las ramas de una misma señal se marcan con un punto.
+  function trazar(c, alto) {
+    var porId = {}, usos = {}, nivel = {}, enCurso = {}, fin, col = [], pos = {}, redes = [], X = [];
+    c.puertas.forEach(function (g) { porId[g.id] = g; });
+    c.entradas.forEach(function (e) { nivel[e] = 0; });
+    function niv(id) {
+      if (nivel[id] !== undefined) return nivel[id];
+      if (!porId[id] || enCurso[id]) return 0;
+      enCurso[id] = 1; var m = 0;
+      porId[id].de.forEach(function (r) { if (r) m = Math.max(m, niv(r)); });
+      return (nivel[id] = m + 1);
+    }
+    c.puertas.forEach(function (g) { niv(g.id); g.de.forEach(function (r) { if (r) (usos[r] = usos[r] || []).push(g.id); }); });
+    // cada puerta que no sea NOT se acerca a quien la usa: así todos los productos quedan en la misma columna
+    c.puertas.slice().sort(function (a, b) { return nivel[b.id] - nivel[a.id]; }).forEach(function (g) {
+      if (g.tipo === "NOT" || !usos[g.id]) return;
+      nivel[g.id] = Math.max(nivel[g.id], Math.min.apply(null, usos[g.id].map(function (u) { return nivel[u]; })) - 1);
+    });
+    fin = 1; Object.keys(nivel).forEach(function (k) { fin = Math.max(fin, nivel[k] + 1); });
+    var salidas = Object.keys(c.salidas), destinos = {}, i, n;
+    function destino(r, d) { if (r && nivel[r] !== undefined && nivel[d.puerta] > nivel[r]) (destinos[r] = destinos[r] || []).push(d); }
+    c.puertas.forEach(function (g) { g.de.forEach(function (r, k) { destino(r, { puerta: g.id, k: k }); }); });
+    salidas.forEach(function (s) { nivel["salida:" + s] = fin; destino(c.salidas[s], { puerta: "salida:" + s, k: 0 }); });
+    for (n = 0; n <= fin; n++) col.push([]);
+    c.entradas.forEach(function (e, k) { pos[e] = { y: 100 + 100 * k }; });
+    c.puertas.forEach(function (g) { col[nivel[g.id]].push({ id: g.id, h: alto(g), de: g.de }); });
+    salidas.forEach(function (s) { col[fin].push({ id: "salida:" + s, h: 48, de: [c.salidas[s]] }); });
+    Object.keys(destinos).forEach(function (r) {      // hueco reservado en cada columna que el cable atraviesa
+      var lejos = Math.max.apply(null, destinos[r].map(function (d) { return nivel[d.puerta]; }));
+      for (var m = nivel[r] + 1; m < lejos; m++) col[m].push({ id: r + "@" + m, h: 4, de: [r], paso: r });
+    });
+    function via(r, m) { return m > nivel[r] && pos[r + "@" + m] ? r + "@" + m : r; }
+    for (n = 1; n <= fin; n++) {
+      col[n].forEach(function (o, k) {
+        var ys = o.de.filter(function (r) { return r && nivel[r] < n; }).map(function (r) { return pos[via(r, n - 1)].y; });
+        o.q = ys.length ? ys.reduce(function (a, b) { return a + b; }, 0) / ys.length + (o.paso ? -30 : 0) : 1e6 + k;
+      });
+      col[n].sort(function (a, b) { return a.q - b.q; });
+      var fondo = 30;
+      col[n].forEach(function (o) {
+        var y = Math.max(o.q < 1e6 ? o.q : 0, fondo + 30 + o.h / 2); pos[o.id] = { y: y, h: o.h }; fondo = y + o.h / 2;
+      });
+    }
+    // redes: en el hueco entre dos columnas, cada señal tiene su propio carril vertical
+    for (n = 0; n < fin; n++) {
+      var red = [];
+      Object.keys(destinos).forEach(function (r) {
+        if (nivel[r] > n) return;
+        var ds = destinos[r].filter(function (d) { return nivel[d.puerta] === n + 1; }).map(function (d) { return { puerta: d.puerta, k: d.k }; });
+        if (pos[r + "@" + (n + 1)]) ds.push({ paso: r + "@" + (n + 1) });
+        if (ds.length) red.push({ r: r, desde: via(r, n), ds: ds });
+      });
+      redes.push(red);
+    }
+    X[0] = 80;
+    for (n = 1; n <= fin; n++) X[n] = X[n - 1] + 150 + 16 * redes[n - 1].length;
+    Object.keys(pos).forEach(function (k) { var m = k.indexOf("@") > 0 ? +k.split("@")[1] : nivel[k]; pos[k].x = X[m]; });
+    var maxY = 0; Object.keys(pos).forEach(function (k) { maxY = Math.max(maxY, pos[k].y + (pos[k].h || 44) / 2); });
+    return { pos: pos, redes: redes, nivel: nivel, ancho: X[fin] + 80, alto: maxY + 40 };
+  }
+  // Orden de los carriles de un hueco: primero, que dos señales no compartan tramo; después, menos cruces.
+  function ordenarCarriles(red) {
+    function coste(o) {
+      var t = 0;
+      o.forEach(function (a, i) {
+        o.slice(i + 1).forEach(function (b) {      // a queda a la izquierda de b
+          if (a.ys.some(function (y) { return Math.abs(y - b.y0) < 7; })) t += 1000;
+          a.ys.forEach(function (y) { if (y > b.min && y < b.max) t++; });
+          if (b.y0 > a.min && b.y0 < a.max) t++;
+        });
+      });
+      return t;
+    }
+    var mejor = red.slice(), c = coste(mejor), sigue = true;
+    while (sigue) {
+      sigue = false;
+      for (var i = 0; i < mejor.length; i++) for (var j = 0; j < mejor.length; j++) if (i !== j) {
+        var o = mejor.slice(); o.splice(j, 0, o.splice(i, 1)[0]);
+        var k = coste(o); if (k < c) { mejor = o; c = k; sigue = true; }
+      }
+    }
+    return mejor;
+  }
   function dibujar(val) {
-    var lay = L.disponer(est.c, { columna: CFG.compacto ? 180 : 210, fila: CFG.compacto ? 60 : 100, x0: 80, y0: CFG.compacto ? 70 : 100,
-      margen: CFG.compacto ? 18 : 34, alto: function (g) { return geometria(g, { x: 0, y: 0 }).h; }, filaSalida: Object.keys(est.c.salidas).length > 2 ? 56 : 70 });
+    var lay = trazar(est.c, function (g) { return geometria(g, { x: 0, y: 0 }).h; });
     var pos = lay.pos, G = {}, svg = "", pins = "", ver = salidaVisible();
     est.c.puertas.forEach(function (g) { G[g.id] = geometria(g, pos[g.id]); });
     function puntoSalida(r) {
@@ -904,16 +992,30 @@ textarea{width:100%;font-family:"DejaVu Sans Mono",Menlo,monospace;font-size:.85
       return est.c.entradas.indexOf(r) >= 0 ? val[r] : undefined;   // en modo predecir solo se ven las entradas
     }
     // cables
-    est.c.puertas.forEach(function (g) {
+    lay.redes.forEach(function (red) {
+      red.forEach(function (o) {
+        var a = o.desde === o.r ? puntoSalida(o.r) : pos[o.desde];
+        o.x0 = a.x; o.y0 = a.y;
+        o.fin = o.ds.map(function (d) { return d.paso ? pos[d.paso] : G[d.puerta] ? G[d.puerta].ins[d.k] : { x: pos[d.puerta].x - 24, y: pos[d.puerta].y }; });
+        o.ys = o.fin.map(function (p) { return p.y; });
+        o.min = Math.min.apply(null, o.ys.concat(o.y0)); o.max = Math.max.apply(null, o.ys.concat(o.y0));
+      });
+      var izq = Math.max.apply(null, red.map(function (o) { return o.x0; }));
+      ordenarCarriles(red).forEach(function (o, i) {
+        var x = izq + 16 + 16 * i, v = valorVisible(o.r);
+        o.fin.forEach(function (p) { svg += trazo([[o.x0, o.y0], [x, o.y0], [x, p.y], [p.x, p.y]], v); });
+        o.ys.concat(o.y0).forEach(function (y, k, t) {      // punto donde el cable se reparte
+          var ramas = (y > o.min + 1 ? 1 : 0) + (y < o.max - 1 ? 1 : 0) + (Math.abs(y - o.y0) < 1 ? 1 : 0) + (o.ys.some(function (q) { return Math.abs(q - y) < 1; }) ? 1 : 0);
+          if (ramas > 2 && t.indexOf(y) === k) svg += '<circle cx="' + x + '" cy="' + y + '" r="6" fill="' + (v === 1 ? C1 : v === 0 ? C0 : CX) + '"/>';
+        });
+      });
+    });
+    est.c.puertas.forEach(function (g) {      // lazo: el cable que vuelve hacia atrás no tiene carril, pero hay que verlo
       g.de.forEach(function (r, i) {
-        if (!r) return; var a = puntoSalida(r), b = G[g.id].ins[i]; if (!a) return;
+        if (!r || !(lay.nivel[g.id] <= lay.nivel[r])) return; var a = puntoSalida(r), b = G[g.id].ins[i]; if (!a) return;
         var mx = b.x - 16 - 8 * i;
         svg += trazo([[a.x, a.y], [mx, a.y], [mx, b.y], [b.x, b.y]], valorVisible(r));
       });
-    });
-    Object.keys(est.c.salidas).forEach(function (s) {
-      var r = est.c.salidas[s], p = pos["salida:" + s]; if (!r) return; var a = puntoSalida(r); if (!a) return;
-      svg += trazo([[a.x, a.y], [p.x - 30, a.y], [p.x - 30, p.y], [p.x - 24, p.y]], valorVisible(r));
     });
     // entradas: interruptor pulsable + pin de origen
     est.c.entradas.forEach(function (e) {
@@ -960,7 +1062,7 @@ textarea{width:100%;font-family:"DejaVu Sans Mono",Menlo,monospace;font-size:.85
       extra = 150;
     }
     var ancho = Math.max(lay.ancho + 40 + extra, 420), alto = Math.max(lay.alto + 10, 150, extra ? 330 : 0);
-    return '<svg xmlns="http://www.w3.org/2000/svg" width="' + Math.round(ancho * est.zoom) + '" height="' + Math.round(alto * est.zoom) + '" viewBox="0 0 ' + ancho + " " + alto + '" data-w="' + ancho + '">' +
+    return '<svg xmlns="http://www.w3.org/2000/svg" width="' + Math.round(ancho * est.zoom) + '" height="' + Math.round(alto * est.zoom) + '" viewBox="0 0 ' + ancho + " " + alto + '" data-w="' + ancho + '" data-lampara="' + (extra ? ancho : (Math.max.apply(null, Object.keys(est.c.salidas).map(function (s) { return pos["salida:" + s].x; })) + 45)) + '">' +
       '<rect width="100%" height="100%" fill="#ffffff"/>' + svg + pins + "</svg>";
   }
 
@@ -1070,6 +1172,8 @@ textarea{width:100%;font-family:"DejaVu Sans Mono",Menlo,monospace;font-size:.85
   }
 
   // ------------------------------------------------------------------ tabla de verdad
+  // Al montar, S (y las intermedias, de las que se deduce) se ven solo tras comparar con «Mi S» completa.
+  function columnaTapada() { return MONTAR && !est.comparada; }
   function pintarTabla(diag) {
     var cont = $("tabla"), es = est.c.entradas, sal = Object.keys(est.c.salidas);
     if (!diag.completo) { cont.innerHTML = ""; $("tabla-ayuda").textContent = "La tabla aparecerá cuando el circuito esté completo."; $("fila-comparar").classList.add("oculto"); return; }
@@ -1080,7 +1184,7 @@ textarea{width:100%;font-family:"DejaVu Sans Mono",Menlo,monospace;font-size:.85
       (MONTAR ? sal.map(function (s) { return '<th scope="col">Mi ' + s + "</th>"; }).join("") : "") + "</tr></thead><tbody>";
     L.combinaciones(es.length).forEach(function (c, k) {
       var v = {}; es.forEach(function (e, i) { v[e] = c[i]; });
-      var r = L.evaluarCircuito(est.c, v), mostrar = !est.predecir || est.resueltas[k] !== undefined || (k === actual && salidaVisible());
+      var r = L.evaluarCircuito(est.c, v), mostrar = !columnaTapada() && (!est.predecir || est.resueltas[k] !== undefined || (k === actual && salidaVisible()));
       h += "<tr" + (k === actual ? ' class="actual" aria-current="true"' : "") + ">" +
         c.map(function (x, i) { return "<td>" + (i === 0 ? '<button type="button" data-fila="' + k + '" aria-label="Probar ' + es.map(function (e, j) { return e + " = " + c[j]; }).join(", ") + '">' + x + "</button>" : x) + "</td>"; }).join("") +
         inter.map(function (g) { return '<td class="inter">' + (mostrar ? r.senales[g.id] : "?") + "</td>"; }).join("") +
@@ -1094,7 +1198,7 @@ textarea{width:100%;font-family:"DejaVu Sans Mono",Menlo,monospace;font-size:.85
         }).join("") : "") + "</tr>";
     });
     cont.innerHTML = h + "</tbody></table>";
-    $("tabla-ayuda").textContent = MONTAR ? "Pulsa la primera casilla de una fila para probar esa combinación. En «Mi» escribe lo que debería hacer tu circuito (pulsa para cambiar · → 0 → 1 → X, donde X significa «da igual») y compara." : "Pulsa la primera casilla de una fila para probar esa combinación.";
+    $("tabla-ayuda").textContent = MONTAR ? "Pulsa la primera casilla de una fila para probar esa combinación. En «Mi S» escribe lo que debería hacer tu circuito (pulsa para cambiar · → 0 → 1) y compara. La columna S se destapa al comparar. Las salidas intermedias también enseñan «?» hasta entonces." : "Pulsa la primera casilla de una fila para probar esa combinación.";
     $("fila-comparar").classList.toggle("oculto", !MONTAR);
   }
   $("tabla").addEventListener("click", function (ev) {
@@ -1104,7 +1208,7 @@ textarea{width:100%;font-family:"DejaVu Sans Mono",Menlo,monospace;font-size:.85
       est.c.entradas.forEach(function (e, i) { est.v[e] = c[i]; }); nuevaCombinacion(); enfocar('[data-fila="' + k + '"]');
     } else if (b.hasAttribute("data-obj")) {
       var j = +b.getAttribute("data-obj"), sn = b.getAttribute("data-s"), o = est.obj[sn][j];
-      est.obj[sn][j] = o === null ? 0 : o === 0 ? 1 : o === 1 ? "x" : null; est.comparada = false; pintar();
+      est.obj[sn][j] = o === null ? 0 : o === 0 ? 1 : null; est.comparada = false; avisoTabla("", ""); pintar();
       enfocar('[data-obj="' + j + '"][data-s="' + sn + '"]');
     }
   });
@@ -1119,13 +1223,13 @@ textarea{width:100%;font-family:"DejaVu Sans Mono",Menlo,monospace;font-size:.85
         if (o !== "x" && r.salidas[s] !== o) mal.push(s + " en " + c.join(""));
       });
     });
-    est.comparada = true; pintar();
+    est.comparada = !vacias; pintar();      // con casillas sin rellenar no se destapa S ni se colorea nada
     var total = (1 << es.length);
-    if (vacias) aviso("mal", (vacias === 1 ? "Te falta 1 casilla de tu tabla por rellenar (usa X si da igual). Compara cuando esté completa." : "Te faltan " + vacias + " casillas de tu tabla por rellenar (usa X si da igual). Compara cuando estén todas."));
-    else if (!mal.length) aviso("ok", "El circuito hace exactamente lo que dice tu tabla en las " + total + " combinaciones" + (sal.length > 1 ? " y en sus " + sal.length + " salidas." : "."));
-    else aviso("mal", "El circuito no coincide con tu tabla en " + mal.length + (mal.length > 1 ? " casillas: " : " casilla: ") + mal.slice(0, 12).join("; ") + (mal.length > 12 ? "…" : "") + ". Revisa esas filas en el circuito (o en tu tabla).");
+    if (vacias) avisoTabla("mal", (vacias === 1 ? "Te falta 1 casilla de «Mi S» por rellenar. Compara cuando esté completa." : "Te faltan " + vacias + " casillas de «Mi S» por rellenar. Compara cuando estén todas."));
+    else if (!mal.length) avisoTabla("ok", "El circuito hace exactamente lo que dice tu tabla en las " + total + " combinaciones" + (sal.length > 1 ? " y en sus " + sal.length + " salidas." : "."));
+    else avisoTabla("mal", "El circuito no coincide con tu tabla en " + mal.length + (mal.length > 1 ? " casillas: " : " casilla: ") + mal.slice(0, 12).join("; ") + (mal.length > 12 ? "…" : "") + ". Revisa esas filas en el circuito (o en tu tabla).");
   });
-  $("limpiar-obj").addEventListener("click", function () { est.obj = null; ajustarObjetivo(); est.comparada = false; pintar(); });
+  $("limpiar-obj").addEventListener("click", function () { est.obj = null; ajustarObjetivo(); est.comparada = false; avisoTabla("", ""); pintar(); });
   $("ver-inter").addEventListener("change", function () { est.verInter = this.checked; pintar(); });
 
   // ------------------------------------------------------------------ paso a paso y predicción
@@ -1156,7 +1260,7 @@ textarea{width:100%;font-family:"DejaVu Sans Mono",Menlo,monospace;font-size:.85
     else { est.resueltas[filaActual()] = false; aviso("mal", "No era " + p + ": " + s + " = " + r + ". Repasa el paso a paso."); }
     pintar();
     var total = 1 << est.c.entradas.length, hechas = Object.keys(est.resueltas).length;
-    if (hechas === total && est.fallos !== 1) $("aviso").textContent += " Has comprobado las " + total + " combinaciones.";
+    if (hechas === total && est.resueltas[filaActual()] !== undefined) $("aviso").textContent += " Has comprobado las " + total + " combinaciones.";
   }
   $("p0").addEventListener("click", function () { predecir(0); });
   $("p1").addEventListener("click", function () { predecir(1); });
@@ -1198,7 +1302,7 @@ textarea{width:100%;font-family:"DejaVu Sans Mono",Menlo,monospace;font-size:.85
   });
   $("deshacer").addEventListener("click", function () {
     if (!est.historial.length) { aviso("", "No hay nada que deshacer."); return; }
-    est.c = est.historial.pop(); est.sel = null; est.comparada = false;
+    est.c = est.historial.pop(); est.sel = null; est.comparada = false; avisoTabla("", "");
     est.c.entradas.forEach(function (x) { if (est.v[x] === undefined) est.v[x] = 0; });
     ajustarObjetivo(); guardar(); pintar(); aviso("", "Deshecho el último cambio.");
   });
@@ -1257,17 +1361,19 @@ textarea{width:100%;font-family:"DejaVu Sans Mono",Menlo,monospace;font-size:.85
 
   // ------------------------------------------------------------------ pintado general
   function aviso(t, s) { var a = $("aviso"); a.className = "aviso" + (t ? " " + t : ""); a.textContent = s; }
+  function avisoTabla(t, s) { var a = $("aviso-tabla"); a.className = "aviso" + (t ? " " + t : "") + (s ? "" : " oculto"); a.textContent = s; }
   function pintar(soloEsquema) {
     var val = evaluarParcial(), diag = L.diagnosticar(est.c);
     var foco = document.activeElement, clave = null;
     if (foco && $("lienzo").contains(foco)) clave = foco.getAttribute("data-pin") ? '[data-pin="' + foco.getAttribute("data-pin") + '"]' : foco.getAttribute("data-entrada") ? '[data-entrada="' + foco.getAttribute("data-entrada") + '"]' : null;
     $("lienzo").innerHTML = dibujar(val);
     // ajuste automático: si el esquema no cabe, se reduce para verlo entero (hasta que se use el zoom a mano)
-    var sv = $("lienzo").querySelector("svg"), disp = $("lienzo").clientWidth - 4;
+    var sv = $("lienzo").querySelector("svg"), disp = $("lienzo").clientWidth - 4, minimo = disp < 480 ? 0.75 : 0.45;      // 75 %: solo en pantallas estrechas
     if (est.zoomAuto && sv && disp > 100) {
-      var objetivoZ = Math.min(1, Math.max(0.45, disp / (+sv.getAttribute("data-w"))));
-      if (Math.abs(objetivoZ - est.zoom) > 0.01) { est.zoom = objetivoZ; $("z-txt").textContent = Math.round(est.zoom * 100) + " %"; $("lienzo").innerHTML = dibujar(val); }
+      var objetivoZ = Math.min(1, Math.max(minimo, disp / (+sv.getAttribute("data-w"))));
+      if (Math.abs(objetivoZ - est.zoom) > 0.001) { est.zoom = objetivoZ; $("z-txt").textContent = Math.round(est.zoom * 100) + " %"; $("lienzo").innerHTML = dibujar(val); }
     }
+    $("desliza").classList.toggle("oculto", $("lienzo").querySelector("svg").getAttribute("data-lampara") * est.zoom <= $("lienzo").clientWidth);      // solo si la lámpara no se ve
     if (clave) enfocar(clave);
     if (soloEsquema) return;
     pasoAPaso(val, diag); pintarTabla(diag); pintarListas(diag);
@@ -1275,8 +1381,8 @@ textarea{width:100%;font-family:"DejaVu Sans Mono",Menlo,monospace;font-size:.85
     $("pred").classList.toggle("oculto", !est.predecir || !diag.completo);
     $("p0").disabled = $("p1").disabled = ver;
     $("ayuda-lienzo").textContent = MONTAR
-      ? "Pulsa un interruptor para cambiar su valor. Para conectar, pulsa el círculo de origen (a la derecha de una entrada o de una puerta) y después el círculo de destino (a la izquierda de una puerta, o junto a la lámpara). Para quitar un cable, pulsa el círculo de destino al que llega."
-      : "Pulsa los interruptores de la izquierda. Cable naranja continuo = 1; gris discontinuo = 0.";
+      ? "Pulsa un interruptor para cambiar su valor. Para conectar, pulsa el círculo de origen (a la derecha de una entrada o de una puerta) y después el círculo de destino (a la izquierda de una puerta, o junto a la lámpara). Para quitar un cable, pulsa el círculo de destino al que llega. Un punto marca dónde se reparte un cable; si dos se cruzan sin punto, no se tocan."
+      : "Pulsa los interruptores de la izquierda. Cable naranja continuo = 1; gris discontinuo = 0. Un punto marca dónde se reparte un cable; si dos cables se cruzan sin punto, no se tocan.";
   }
 
   // ------------------------------------------------------------------ zoom del esquema

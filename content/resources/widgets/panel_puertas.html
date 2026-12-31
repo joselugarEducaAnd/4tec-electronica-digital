@@ -93,6 +93,7 @@ tr.actual td:first-child{box-shadow:inset 4px 0 0 var(--uno)}
         <button type="button" id="p0" aria-describedby="t-pred">Predigo S = 0</button>
         <button type="button" id="p1" aria-describedby="t-pred">Predigo S = 1</button>
       </div>
+      <div class="aviso" id="aviso" role="status" aria-live="polite"></div>
       <p class="expr" id="expr" aria-hidden="true"></p>
       <p class="visualmente-oculto" id="expr-lectura"></p>
     </div>
@@ -105,7 +106,6 @@ tr.actual td:first-child{box-shadow:inset 4px 0 0 var(--uno)}
       </div>
     </div>
   </div>
-  <div class="aviso" id="aviso" role="status" aria-live="polite"></div>
   <p class="pie">Modelo ideal: solo dos estados, 0 y 1. Un circuito real tiene tensiones, retrasos y consumos que aquí no aparecen.</p>
 </div>
 
@@ -799,7 +799,8 @@ tr.actual td:first-child{box-shadow:inset 4px 0 0 var(--uno)}
     else { estado.resueltas[fila()] = false; aviso("mal", "No era S = " + p + ". " + exp); }
     pintar();
     var total = 1 << nEntradas(), hechas = Object.keys(estado.resueltas).length;
-    if (hechas === total && estado.fallos !== 1) {
+    if (hechas < total && visible()) $("aviso").textContent += " Ahora pulsa otra fila de la tabla.";
+    if (hechas === total) {
       var bien = Object.keys(estado.resueltas).filter(function (k) { return estado.resueltas[k]; }).length;
       $("aviso").textContent += " Tabla completa: " + bien + " de " + total + " filas acertadas" + (bien === total ? "." : ". Pulsa «Empezar de nuevo» para repetirla.");
     }
@@ -817,7 +818,7 @@ tr.actual td:first-child{box-shadow:inset 4px 0 0 var(--uno)}
     var g = estado.puerta, e = vals(), s = salida(), ver = visible();
     panel.classList.toggle("predecir", estado.modo === "predecir");
     $("nombre-puerta").textContent = g + " (" + COTI[g] + ")";
-    $("regla").textContent = L.PUERTAS[g].regla + (g === "NOT" ? " Tiene una sola entrada." : "");
+    $("regla").textContent = estado.modo === "predecir" ? "Recuerda su regla. Si fallas, te la digo." : L.PUERTAS[g].regla + (g === "NOT" ? " Tiene una sola entrada." : "");
     $("simbolo").innerHTML = simbolo(g, e, s, ver);
     var piloto = $("piloto");
     piloto.className = "piloto" + (ver ? (s ? " on" : "") : " oculto");
